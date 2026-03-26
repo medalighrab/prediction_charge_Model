@@ -1,0 +1,94 @@
+from flask import Flask, request, jsonify
+import mysql.connector
+import pandas as pd
+import joblib
+from datetime import datetime, timedelta
+
+app = Flask(__name__)
+
+# Charger ton modèle ML entraîné
+model = joblib.load('ton_modele_trained.pkl')  # Ton fichier modèle
+
+# Connexion à ta base de données MySQL
+def get_db_connection():
+    return mysql.connector.connect(
+        host="localhost",
+        user="root",
+        password="",      # Ton mot de passe MySQL
+        database="timedb1"  # Ton nom de base de données
+    )
+
+# API : Prédiction basée sur projectId
+@app.route('/predict', methods=['POST'])
+def predict():
+    data = request.get_json()
+    project_id = data.get('project_id')
+
+    if not project_id:
+        return jsonify({"error": "Missing project_id"}), 400
+
+    connection = get_db_connection()
+    cursor = connection.cursor(dictionary=True)
+
+    # Récupérer toutes les tâches liées au projet
+    cursor.execute("""
+        SELECT 
+            start_date,
+            deadline,
+            status,
+            estimated_hours
+        FROM 
+            task
+        WHERE 
+            project_id = %s
+    """, (project_id,))
+    
+    tasks = cursor.fetchall()
+    connection.close()
+
+    if not tasks:
+        return jsonify({"error": "No tasks found for this project_id"}), 404
+
+    # Transformer en DataFrame
+    df = pd.DataFrame(tasks)
+
+    # Nettoyer les données (gérer les nulls)
+    df = df.dropna(subset=["start_date", "deadline", "status"])
+
+    # Calculer task_duration
+    df['start_date'] = pd.to_datetime(df['start_date'])
+    df['deadline'] = pd.to_datetime(df['deadline'])
+    df['duration_days'] = (df['deadline'] - df['start_date']).dt.days
+
+    task_duration = df['duration_days'].sum()
+    blocked_duration = df[df['status'] == 'BLOCKED']['duration_days'].sum()
+    project_duration = (df['deadline'].max() - df['start_date'].min()).days if not df.empty else 0
+
+    # Calcul du statut majoritaire
+    status_mapping = {'TODO': 0, 'IN_PROGRESS': 1, 'DONE': 2, 'BLOCKED': 3}
+    if df['status'].mode().empty:
+        task_status = 0  # default TODO
+    else:
+        task_status = status_mapping.get(df['status'].mode()[0], 0)
+
+    # Préparer les features
+    features = pd.DataFrame([{
+        'task_duration': task_duration,
+        'task_status': task_status,
+        'blocked_duration': blocked_duration,
+        'project_duration': project_duration
+    }])
+
+    # Faire la prédiction (en jours)
+    predicted_days = model.predict(features)[0]
+
+    # Calculer la date estimée à partir d'aujourd'hui
+    estimated_end_date = datetime.today() + timedelta(days=int(predicted_days))
+
+    # Retourner la réponse
+    return jsonify({
+        "estimated_end_date": estimated_end_date.strftime('%Y-%m-%d')
+    })
+
+if __name__ == '__main__':
+    app.run(debug=True)

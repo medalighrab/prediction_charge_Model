@@ -1,0 +1,21 @@
+# Python
+__pycache__/
+*.pyc
+venv/
+
+# Data / IA (TRÈS IMPORTANT)
+*.csv
+*.json
+*.pkl
+*.h5
+*.pt
+
+# Node / Angular
+node_modules/
+
+# Env
+.env
+
+# OS
+.DS_Store
+Thumbs.db
